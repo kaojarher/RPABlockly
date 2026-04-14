@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>RPA Blockly V15.0 - 終極整合版</title>
+    <script src="https://unpkg.com/blockly/blockly.min.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --accent: #f39c12; --success: #27ae60; --danger: #e74c3c; --info: #3498db; --google: #4285F4; }
+        body { font-family: "Microsoft JhengHei", sans-serif; margin: 0; background: #f4f7f6; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        #header { background: var(--primary); color: white; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+        #content { flex: 1; position: relative; width: 100%; height: 100%; }
+        #blocklyDiv { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+        .btn { padding: 10px 18px; border: none; border-radius: 5px; color: white; cursor: pointer; font-weight: bold; margin-left: 8px; transition: 0.3s; font-size: 14px; }
+        .btn:hover { opacity: 0.8; transform: translateY(-1px); }
+        #previewBox { display: none; position: fixed; inset: 20px; background: #1e1e1e; z-index: 1000; border-radius: 10px; flex-direction: column; padding: 20px; box-shadow: 0 0 40px rgba(0,0,0,0.6); }
+        #codeArea { flex: 1; background: #000; color: #39ff14; font-family: 'Consolas', monospace; border: 1px solid #444; resize: none; font-size: 14px; padding: 15px; outline: none; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div style="font-size: 1.2em;">🔧 RPA 開發平台 <span style="font-size:0.6em; color:#bdc3c7;">V15.0 Ultimate Edition</span></div>
+    <div style="display:flex; align-items: center;">
+        <input type="file" id="loadInput" style="display:none" accept=".hta,.xml" onchange="importFile(this)">
+        <button class="btn" style="background:var(--info)" onclick="document.getElementById('loadInput').click()">📂 匯入 HTA / XML</button>
+        <button class="btn" style="background:var(--success)" onclick="runGenerate()">🚀 封裝並導出 HTA</button>
+        <button class="btn" style="background:var(--primary); border: 1px solid #5d6d7e;" onclick="runPreview()">📄 預覽代碼</button>
+    </div>
+</div>
+
+<div id="content"><div id="blocklyDiv"></div></div>
+
+<div id="previewBox">
+    <div style="display:flex; justify-content:space-between; margin-bottom:10px; color:white; align-items: center;">
+        <span style="font-weight:bold;">VBScript 底層源碼預覽</span>
+        <button class="btn" style="background:var(--danger); padding:5px 15px;" onclick="document.getElementById('previewBox').style.display='none'">關閉</button>
+    </div>
+    <textarea id="codeArea" readonly></textarea>
+</div>
+
+<script>
+    // --- [1. 初始化生成器與解析器] ---
+    const parseXmlText = function(text) {
+        if (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.textToDom) return Blockly.utils.xml.textToDom(text);
+        return Blockly.Xml.textToDom(text);
+    };
+
+    const vbs = new Blockly.Generator('VBSCRIPT');
+    vbs.PRECEDENCE = 0;
+    vbs.scrub_ = function(block, code, opt_thisOnly) {
+        const nextBlock = block.getNextBlock();
+        return code + ((nextBlock && !opt_thisOnly) ? vbs.blockToCode(nextBlock) : '');
+    };
+
+    // --- [2. 介面佈置積木 (V13.3 保留)] ---
+    Blockly.Blocks['ui_title'] = { init: function() { this.appendDummyInput().appendField("🏷️ 設定工具大標題").appendField(new Blockly.FieldTextInput("RPA 智慧控制中心"), "TITLE"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(200); } };
+    vbs.forBlock['ui_title'] = function(block) { return "    ' [UI_TITLE]: " + block.getFieldValue('TITLE') + "\n"; };
+
+    Blockly.Blocks['ui_label'] = { init: function() { this.appendDummyInput().appendField("📝 介面說明文字").appendField(new Blockly.FieldTextInput("請選擇下方功能開始執行"), "TEXT"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(200); } };
+    vbs.forBlock['ui_label'] = function(block) { return "    ' [UI_LABEL]: " + block.getFieldValue('TEXT') + "\n"; };
+
+    Blockly.Blocks['ui_image'] = { init: function() { this.appendDummyInput().appendField("🖼️ 介面封面圖片").appendField(new Blockly.FieldTextInput("https://picsum.photos/400/150"), "URL"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(200); } };
+    vbs.forBlock['ui_image'] = function(block) { return "    ' [UI_IMAGE]: " + block.getFieldValue('URL') + "\n"; };
+
+    Blockly.Blocks['ui_button'] = { init: function() { this.appendDummyInput().appendField("🔘 功能按鈕名稱").appendField(new Blockly.FieldTextInput("啟動任務"), "NAME"); this.appendStatementInput("DO").appendField("點擊動作"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(160); } };
+    vbs.forBlock['ui_button'] = function(block) { return "    ' [UI_BUTTON_START]: " + block.getFieldValue('NAME') + "\n" + vbs.statementToCode(block, 'DO') + "    ' [UI_BUTTON_END]\n"; };
+
+    // --- [3. 搜尋自動化積木 (新整合功能)] ---
+    Blockly.Blocks['google_search_pro'] = {
+        init: function() {
+            this.appendDummyInput().appendField("🔍 進階搜尋")
+                .appendField(new Blockly.FieldTextInput("關鍵字"), "KW")
+                .appendField("類型")
+                .appendField(new Blockly.FieldDropdown([["一般網頁", "WEB"], ["即時新聞 (tbm=nws)", "NEWS"], ["政府 PDF (gov.tw)", "GOV_PDF"]]), "TYPE")
+                .appendField("時效")
+                .appendField(new Blockly.FieldDropdown([["不限時間", "ANY"], ["24小時內 (qdr=d)", "24H"]]), "TIME");
+            this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(210);
+        }
+    };
+    vbs.forBlock['google_search_pro'] = function(block) {
+        let kw = block.getFieldValue('KW'); let type = block.getFieldValue('TYPE'); let time = block.getFieldValue('TIME');
+        let url = "https://www.google.com/search?q=" + kw;
+        if (type === "NEWS") url += "&tbm=nws";
+        if (type === "GOV_PDF") url = "https://www.google.com/search?q=site:gov.tw+" + kw + "+filetype:pdf";
+        if (time === "24H") url += "&as_qdr=d";
+        return "    shell.Run \"" + url + "&hl=zh-TW\"\n";
+    };
+
+    // --- [4. 新增：網頁擷取自動化積木 (來自WebScraping.hta)] ---
+    
+    // 積木A: 全自動網頁擷取存檔 (整合WebScraping.hta完整功能)
+    Blockly.Blocks['web_scrape_auto_save'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("🌐 基礎網頁擷取")
+                .appendField("關鍵字")
+                .appendField(new Blockly.FieldTextInput("2026 科技趨勢"), "KEYWORD");
+            this.appendDummyInput()
+                .appendField("等待秒數")
+                .appendField(new Blockly.FieldNumber(5, 1, 30), "WAIT")
+                .appendField("檔名")
+                .appendField(new Blockly.FieldTextInput("Google_Result.txt"), "FILENAME");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(180);
+            this.setTooltip("基礎版:自動搜尋、複製、存檔");
+        }
+    };
+
+    // 積木A2: 強化版網頁擷取 (整合click.hta進階功能)
+    Blockly.Blocks['web_scrape_enhanced'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("🎯 強化版網頁擷取")
+                .appendField("關鍵字")
+                .appendField(new Blockly.FieldTextInput("台灣 股市 新聞"), "KEYWORD");
+            this.appendDummyInput()
+                .appendField("搜尋類型")
+                .appendField(new Blockly.FieldDropdown([
+                    ["Google新聞", "NEWS"],
+                    ["一般網頁", "WEB"]
+                ]), "TYPE");
+            this.appendDummyInput()
+                .appendField("等待秒數")
+                .appendField(new Blockly.FieldNumber(10, 3, 30), "WAIT")
+                .appendField("最小字數")
+                .appendField(new Blockly.FieldNumber(50, 10, 1000), "MINLEN");
+            this.appendDummyInput()
+                .appendField("檔名")
+                .appendField(new Blockly.FieldTextInput("Google_News_Results.txt"), "FILENAME");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(160);
+            this.setTooltip("強化版:焦點控制+長度驗證+自動關閉彈窗");
+        }
+    };
+    vbs.forBlock['web_scrape_auto_save'] = function(block) {
+        let keyword = block.getFieldValue('KEYWORD');
+        let waitTime = block.getFieldValue('WAIT');
+        let filename = block.getFieldValue('FILENAME');
+        return `    ' === 基礎網頁擷取存檔 ===
+    Dim queryText, desktopPath, filePath, clipboardData, fso, ts, objHTML, encodedQuery
+    queryText = "${keyword}"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    desktopPath = shell.SpecialFolders("Desktop")
+    filePath = desktopPath & "\\${filename}"
+    
+    ' URL編碼關鍵字(替換空格為+)
+    encodedQuery = Replace(queryText, " ", "+")
+    
+    ' 開啟搜尋
+    shell.Run "https://www.google.com/search?q=" & encodedQuery
+    shell.Run "ping 127.0.0.1 -n " & (${waitTime} + 1), 0, True
+    
+    ' 全選並複製
+    shell.SendKeys "^a"
+    shell.Run "ping 127.0.0.1 -n 2", 0, True
+    shell.SendKeys "^c"
+    shell.Run "ping 127.0.0.1 -n 2", 0, True
+    
+    ' 從剪貼簿讀取
+    On Error Resume Next
+    Set objHTML = CreateObject("htmlfile")
+    clipboardData = objHTML.ParentWindow.ClipboardData.GetData("text")
+    
+    If Not IsNull(clipboardData) And clipboardData <> "" Then
+        ' 寫入檔案
+        Set ts = fso.CreateTextFile(filePath, True, True)
+        ts.WriteLine "--- 搜尋關鍵字: " & queryText & " ---"
+        ts.WriteLine "--- 擷取時間: " & Now & " ---"
+        ts.WriteLine String(50, "-")
+        ts.WriteLine clipboardData
+        ts.Close
+        shell.Run "notepad.exe """ & filePath & """", 1, False
+    End If
+    Set objHTML = Nothing
+    Set fso = Nothing
+    
+`;
+    };
+
+    vbs.forBlock['web_scrape_enhanced'] = function(block) {
+        let keyword = block.getFieldValue('KEYWORD');
+        let searchType = block.getFieldValue('TYPE');
+        let waitTime = block.getFieldValue('WAIT');
+        let minLen = block.getFieldValue('MINLEN');
+        let filename = block.getFieldValue('FILENAME');
+        
+        let searchUrl = searchType === 'NEWS' 
+            ? `"https://www.google.com/search?q=" & encodedQuery & "&tbm=nws&hl=zh-TW"`
+            : `"https://www.google.com/search?q=" & encodedQuery`;
+        
+        return `    ' === 強化版網頁擷取 (焦點控制+驗證) ===
+    Dim queryEnhanced, encodedQuery, filePathEnhanced, txtData, fsoEnhanced, tsEnhanced, objHTMLEnhanced
+    queryEnhanced = "${keyword}"
+    Set fsoEnhanced = CreateObject("Scripting.FileSystemObject")
+    filePathEnhanced = shell.SpecialFolders("Desktop") & "\\${filename}"
+    
+    ' URL編碼
+    encodedQuery = Replace(queryEnhanced, " ", "+")
+    
+    ' 開啟搜尋
+    shell.Run ${searchUrl}
+    
+    ' 最小化當前視窗避免干擾
+    shell.SendKeys "% n"
+    
+    ' 等待網頁完全載入
+    shell.Run "ping 127.0.0.1 -n " & (${waitTime} + 1), 0, True
+    
+    ' 強制喚醒瀏覽器焦點
+    shell.AppActivate "Google"
+    shell.Run "ping 127.0.0.1 -n 2", 0, True
+    
+    ' 關閉可能的彈窗 (Cookie/登入提示)
+    shell.SendKeys "{ESC}"
+    shell.Run "ping 127.0.0.1 -n 1", 0, True
+    
+    ' 將焦點從網址列移到內容區
+    shell.SendKeys "{TAB}"
+    shell.Run "ping 127.0.0.1 -n 1", 0, True
+    
+    ' 全選並複製
+    shell.SendKeys "^a"
+    shell.Run "ping 127.0.0.1 -n 2", 0, True
+    shell.SendKeys "^c"
+    shell.Run "ping 127.0.0.1 -n 2", 0, True
+    
+    ' 讀取剪貼簿
+    On Error Resume Next
+    Set objHTMLEnhanced = CreateObject("htmlfile")
+    txtData = objHTMLEnhanced.ParentWindow.ClipboardData.GetData("text")
+    
+    ' 驗證內容長度
+    If Not IsNull(txtData) And Len(txtData) > ${minLen} Then
+        Set tsEnhanced = fsoEnhanced.CreateTextFile(filePathEnhanced, True, True)
+        tsEnhanced.WriteLine "--- 關鍵字: " & queryEnhanced & " ---"
+        tsEnhanced.WriteLine "--- 擷取時間: " & Now & " ---"
+        tsEnhanced.WriteLine "--- 內容長度: " & Len(txtData) & " 字元 ---"
+        tsEnhanced.WriteLine String(50, "-")
+        tsEnhanced.WriteLine txtData
+        tsEnhanced.Close
+        MsgBox "成功擷取 " & Len(txtData) & " 字元!", vbInformation, "成功"
+        shell.Run "notepad.exe """ & filePathEnhanced & """", 1, False
+    Else
+        MsgBox "擷取失敗！內容過短或空白。" & vbCrLf & "建議增加等待時間。", vbCritical, "失敗"
+    End If
+    Set objHTMLEnhanced = Nothing
+    Set fsoEnhanced = Nothing
+    
+`;
+    };
+
+    // 積木B: 剪貼簿讀取
+    Blockly.Blocks['clipboard_read'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("📋 讀取剪貼簿文字");
+            this.appendDummyInput()
+                .appendField("儲存到變數")
+                .appendField(new Blockly.FieldTextInput("clipData"), "VARNAME");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(180);
+            this.setTooltip("從系統剪貼簿讀取文字內容");
+        }
+    };
+    vbs.forBlock['clipboard_read'] = function(block) {
+        let varName = block.getFieldValue('VARNAME');
+        return `    ' 讀取剪貼簿
+    On Error Resume Next
+    Set objHTML_clip = CreateObject("htmlfile")
+    ${varName} = objHTML_clip.ParentWindow.ClipboardData.GetData("text")
+    Set objHTML_clip = Nothing
+    
+`;
+    };
+
+    // 積木C: 剪貼簿寫入
+    Blockly.Blocks['clipboard_write'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("📝 寫入剪貼簿")
+                .appendField("內容")
+                .appendField(new Blockly.FieldTextInput("Hello World"), "TEXT");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(180);
+            this.setTooltip("將文字寫入系統剪貼簿");
+        }
+    };
+    vbs.forBlock['clipboard_write'] = function(block) {
+        let text = block.getFieldValue('TEXT');
+        return `    ' 寫入剪貼簿
+    On Error Resume Next
+    Set objHTML_clip = CreateObject("htmlfile")
+    objHTML_clip.ParentWindow.ClipboardData.SetData "text", "${text}"
+    Set objHTML_clip = Nothing
+    
+`;
+    };
+
+    // 積木D: 檔案寫入
+    Blockly.Blocks['file_write_desktop'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("💾 寫入桌面檔案")
+                .appendField("檔名")
+                .appendField(new Blockly.FieldTextInput("output.txt"), "FILENAME");
+            this.appendDummyInput()
+                .appendField("內容")
+                .appendField(new Blockly.FieldTextInput("檔案內容"), "CONTENT");
+            this.appendDummyInput()
+                .appendField("寫入後")
+                .appendField(new Blockly.FieldDropdown([["不開啟", "NONE"], ["記事本開啟", "NOTEPAD"], ["預設程式開啟", "DEFAULT"]]), "OPEN");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(180);
+            this.setTooltip("將內容寫入桌面檔案");
+        }
+    };
+    vbs.forBlock['file_write_desktop'] = function(block) {
+        let filename = block.getFieldValue('FILENAME');
+        let content = block.getFieldValue('CONTENT');
+        let openMode = block.getFieldValue('OPEN');
+        let openCmd = '';
+        if (openMode === 'NOTEPAD') openCmd = '    shell.Run "notepad.exe """ & filePath_write & """", 1, False\n';
+        if (openMode === 'DEFAULT') openCmd = '    shell.Run """" & filePath_write & """", 1, False\n';
+        
+        return `    ' 寫入桌面檔案
+    Set fso_write = CreateObject("Scripting.FileSystemObject")
+    desktopPath_write = shell.SpecialFolders("Desktop")
+    filePath_write = desktopPath_write & "\\${filename}"
+    Set ts_write = fso_write.CreateTextFile(filePath_write, True, True)
+    ts_write.WriteLine "${content}"
+    ts_write.Close
+    Set fso_write = Nothing
+${openCmd}    
+`;
+    };
+
+    // 積木E: 鍵盤模擬操作
+    Blockly.Blocks['keyboard_sendkeys'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("⌨️ 鍵盤模擬")
+                .appendField(new Blockly.FieldDropdown([
+                    ["全選 (Ctrl+A)", "^a"],
+                    ["複製 (Ctrl+C)", "^c"],
+                    ["貼上 (Ctrl+V)", "^v"],
+                    ["剪下 (Ctrl+X)", "^x"],
+                    ["Enter鍵", "{ENTER}"],
+                    ["Tab鍵", "{TAB}"],
+                    ["自訂按鍵", "CUSTOM"]
+                ]), "KEYTYPE");
+            this.appendDummyInput()
+                .appendField("自訂內容")
+                .appendField(new Blockly.FieldTextInput(""), "CUSTOM");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(290);
+            this.setTooltip("模擬鍵盤按鍵操作");
+        }
+    };
+    vbs.forBlock['keyboard_sendkeys'] = function(block) {
+        let keyType = block.getFieldValue('KEYTYPE');
+        let customKey = block.getFieldValue('CUSTOM');
+        let finalKey = keyType === 'CUSTOM' ? customKey : keyType;
+        return `    shell.SendKeys "${finalKey}"\n    shell.Run "ping 127.0.0.1 -n 2", 0, True\n`;
+    };
+
+    // --- [5. 核心動作積木 (V13.3 保留)] ---
+    Blockly.Blocks['case_ie'] = { init: function() { this.appendDummyInput().appendField("💙 IE 瀏覽器").appendField(new Blockly.FieldTextInput("https://bing.com"), "URL"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(210); } };
+    vbs.forBlock['case_ie'] = function(block) { return "    Set ie = CreateObject(\"InternetExplorer.Application\")\n    ie.Visible = True\n    ie.Navigate \"" + block.getFieldValue('URL') + "\"\n    Set ie = Nothing\n"; };
+
+    Blockly.Blocks['case_web'] = { init: function() { this.appendDummyInput().appendField("🌐 預設瀏覽器").appendField(new Blockly.FieldTextInput("https://google.com"), "URL"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(210); } };
+    vbs.forBlock['case_web'] = function(block) { return "    shell.Run \"" + block.getFieldValue('URL') + "\"\n"; };
+
+    Blockly.Blocks['case_app'] = { init: function() { this.appendDummyInput().appendField("🚀 啟動軟體").appendField(new Blockly.FieldDropdown([["Excel", "excel"], ["記事本", "notepad"], ["小算盤", "calc"], ["小畫家", "mspaint"]]), "APP").appendField("檔案路徑").appendField(new Blockly.FieldTextInput(""), "FILE"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(290); } };
+    vbs.forBlock['case_app'] = function(block) { let cmd = block.getFieldValue('APP'); if(block.getFieldValue('FILE')) cmd += " \"\"" + block.getFieldValue('FILE') + "\"\""; return "    shell.Run \"" + cmd + "\"\n"; };
+
+    Blockly.Blocks['case_msgbox'] = { init: function() { this.appendDummyInput().appendField("💬 彈出訊息視窗").appendField(new Blockly.FieldTextInput("操作完成"), "MSG"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(120); } };
+    vbs.forBlock['case_msgbox'] = function(block) { return "    MsgBox \"" + block.getFieldValue('MSG') + "\", 64, \"系統提示\"\n"; };
+
+    // --- [6. 多媒體與流程控制 (V13.3 保留)] ---
+    Blockly.Blocks['case_audio'] = { init: function() { this.appendDummyInput().appendField("🔊 語音控制").appendField(new Blockly.FieldDropdown([["TTS 語音", "TTS"], ["播放檔案", "FILE"]]), "TYPE").appendField("內容").appendField(new Blockly.FieldTextInput("OK"), "CONTENT"); this.appendDummyInput().appendField("語速").appendField(new Blockly.FieldNumber(0, -10, 10), "RATE").appendField("音量").appendField(new Blockly.FieldNumber(100, 0, 100), "VOL"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(65); } };
+    vbs.forBlock['case_audio'] = function(block) { 
+        if(block.getFieldValue('TYPE') === "TTS") return "    Set tts = CreateObject(\"SAPI.SpVoice\")\n    tts.Rate = " + block.getFieldValue('RATE') + "\n    tts.Volume = " + block.getFieldValue('VOL') + "\n    tts.Speak \"" + block.getFieldValue('CONTENT') + "\"\n    Set tts = Nothing\n";
+        else return "    Set p = CreateObject(\"WMPlayer.OCX\")\n    p.url = \"" + block.getFieldValue('CONTENT') + "\"\n    p.settings.volume = " + block.getFieldValue('VOL') + "\n    p.controls.play\n    Do While p.playState <> 1 : WScript.Sleep 100 : Loop\n    Set p = Nothing\n";
+    };
+
+    Blockly.Blocks['control_delay'] = { init: function() { this.appendDummyInput().appendField("⏱️ 延遲").appendField(new Blockly.FieldNumber(3, 0, 3600), "SEC").appendField("秒"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(25); } };
+    vbs.forBlock['control_delay'] = function(block) { return "    WScript.Sleep " + (block.getFieldValue('SEC') * 1000) + "\n"; };
+
+    Blockly.Blocks['control_repeat'] = { init: function() { this.appendDummyInput().appendField("🔁 重複").appendField(new Blockly.FieldNumber(5, 1, 999), "TIMES").appendField("次"); this.appendStatementInput("DO"); this.setPreviousStatement(true); this.setNextStatement(true); this.setColour(25); } };
+    vbs.forBlock['control_repeat'] = function(block) { return "    For i = 1 To " + block.getFieldValue('TIMES') + "\n" + vbs.statementToCode(block, 'DO') + "    Next\n"; };
+
+    // --- [7. 系統守護積木 (V13.3 保留)] ---
+    Blockly.Blocks['control_process_guard'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("🛡️ 偵測進程")
+                .appendField(new Blockly.FieldTextInput("notepad.exe"), "PROCNAME");
+            this.appendStatementInput("DO")
+                .appendField("若存在則執行");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(120);
+        }
+    };
+
+    Blockly.Blocks['action_process_kill'] = {
+        init: function() {
+            this.appendDummyInput()
+                .appendField("✂️ 強制關閉進程")
+                .appendField(new Blockly.FieldTextInput("notepad.exe"), "PROCNAME");
+            this.setPreviousStatement(true);
+            this.setNextStatement(true);
+            this.setColour(0);
+        }
+    };
+    
+    vbs.forBlock['control_process_guard'] = function(block) {
+        let procName = block.getFieldValue('PROCNAME');
+        let branch = vbs.statementToCode(block, 'DO');
+        return "    Set wmi = GetObject(\"winmgmts://./root/cimv2\")\n" +
+               "    Set procs = wmi.ExecQuery(\"Select * from Win32_Process Where Name = '" + procName + "'\")\n" +
+               "    If procs.Count > 0 Then\n" + 
+               branch + 
+               "    End If\n" +
+               "    Set procs = Nothing : Set wmi = Nothing\n";
+    };
+
+    vbs.forBlock['action_process_kill'] = function(block) {
+        let procName = block.getFieldValue('PROCNAME');
+        return "    shell.Run \"taskkill /F /IM " + procName + " /T\", 0, True\n";
+    };
+
+    // --- [8. 核心功能邏輯：匯入、生成、預覽] ---
+    let workspace;
+    function importFile(input) {
+        const file = input.files[0]; if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const content = e.target.result; let xmlText = "";
+            const match = content.match(/' \[META_DATA\]: (.*)/);
+            if (match && match[1]) xmlText = decodeURIComponent(match[1]);
+            else if (content.includes('<xml')) {
+                const startIdx = content.indexOf('<xml'); const endIdx = content.lastIndexOf('</xml>') + 6;
+                xmlText = content.substring(startIdx, endIdx);
+            }
+            try { workspace.clear(); Blockly.Xml.domToWorkspace(parseXmlText(xmlText), workspace); alert("✅ 成功導入！"); } catch (err) { alert("❌ 解析失敗"); }
+            input.value = ""; 
+        };
+        reader.readAsText(file);
+    }
+
+    function runGenerate() {
+        const rawLogic = vbs.workspaceToCode(workspace); if (!rawLogic) return alert("請先放置積木!");
+        const xmlText = Blockly.Xml.domToText(Blockly.Xml.workspaceToDom(workspace));
+        const metaData = "' [META_DATA]: " + encodeURIComponent(xmlText);
+        let title = (rawLogic.match(/\[UI_TITLE\]: (.*)/) || [,"RPA Tool"])[1];
+        let uiHtml = "";
+        const uiMatches = rawLogic.match(/\[UI_(IMAGE|LABEL)\]: (.*)/g);
+        if(uiMatches) uiMatches.forEach(m => {
+            const val = m.split(": ")[1];
+            uiHtml += m.includes("IMAGE") ? '<img src="'+val+'" style="max-width:100%; border-radius:10px; margin-bottom:15px;">' :
+                     '<div style="background:#f1f3f5; padding:12px; border-left:5px solid #2c3e50; margin-bottom:15px; text-align:left; font-size:14px;">'+val+'</div>';
+        });
+        let btnHtml = "", vbsSubs = "";
+        const btnParts = rawLogic.split("' [UI_BUTTON_START]: ");
+        for (let i = 1; i < btnParts.length; i++) {
+            const part = btnParts[i]; const btnName = part.split("\n")[0].trim();
+            const btnLogic = part.split("' [UI_BUTTON_END]")[0].split("\n").slice(1).join("\n");
+            const subName = "Task_" + i;
+            btnHtml += '<button class="btn-task" onclick="'+subName+'()">▶ '+btnName+'</button>';
+            vbsSubs += 'Sub '+subName+'()\n  On Error Resume Next\n  Set shell = CreateObject("WScript.Shell")\n'+btnLogic+'\n  Set shell = Nothing\nEnd Sub\n\n';
+        }
+        const hta = '<html><head><title>'+title+'</title><meta charset="UTF-8"><hta:application selection="no" scroll="no" border="thin" windowstate="normal">\n' +
+            '<script language="vbscript">\n  ' + metaData + '\n  Sub Window_OnLoad()\n    window.resizeTo 480, 650\n  End Sub\n' + vbsSubs + '<\/script>\n' +
+            '<style>\n  body{font-family:"Microsoft JhengHei",sans-serif; background:#f4f7f6; text-align:center; padding:15px; margin:0; overflow:hidden;}\n' +
+            '  .card{background:white; border-radius:15px; padding:20px; box-shadow:0 10px 25px rgba(0,0,0,0.1); width:100%; box-sizing:border-box;}\n' +
+            '  .btn-task{width:100%; padding:14px; margin:8px 0; background:#2c3e50; color:white; border:none; border-radius:10px; cursor:pointer; font-size:16px; font-weight:bold; text-align:left; transition:0.2s;}\n' +
+            '  .btn-task:hover{background:#4285F4; padding-left:25px; border-left:8px solid #f39c12;}\n</style></head><body><div class="card"><h3>'+title+'</h3>'+uiHtml+btnHtml+'</div></body></html>';
+        const blob = new Blob([hta], { type: 'text/plain;charset=utf-8' });
+        const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "RPA_Build.hta"; link.click();
+    }
+
+    function runPreview() { document.getElementById('codeArea').value = vbs.workspaceToCode(workspace); document.getElementById('previewBox').style.display='flex'; }
+
+    // --- [9. 初始化與完整 Toolbox 定義] ---
+    window.onload = function() {
+        const toolbox = {
+            "kind": "categoryToolbox",
+            "contents": [
+                { "kind": "category", "name": "介面佈置", "colour": "200", "contents": [
+                    { "kind": "block", "type": "ui_title" }, 
+                    { "kind": "block", "type": "ui_image" }, 
+                    { "kind": "block", "type": "ui_label" }, 
+                    { "kind": "block", "type": "ui_button" }
+                ]},
+                { "kind": "category", "name": "搜尋自動化", "colour": "210", "contents": [
+                    { "kind": "block", "type": "google_search_pro" }
+                ]},
+                { "kind": "category", "name": "🌐 網頁擷取", "colour": "180", "contents": [
+                    { "kind": "block", "type": "web_scrape_auto_save" },
+                    { "kind": "block", "type": "web_scrape_enhanced" },
+                    { "kind": "block", "type": "clipboard_read" },
+                    { "kind": "block", "type": "clipboard_write" },
+                    { "kind": "block", "type": "file_write_desktop" },
+                    { "kind": "block", "type": "keyboard_sendkeys" }
+                ]},
+                { "kind": "category", "name": "核心動作", "colour": "210", "contents": [
+                    { "kind": "block", "type": "case_msgbox" },
+                    { "kind": "block", "type": "case_web" }, 
+                    { "kind": "block", "type": "case_ie" }, 
+                    { "kind": "block", "type": "case_app" }
+                ]},
+                { "kind": "category", "name": "多媒體", "colour": "65", "contents": [
+                    { "kind": "block", "type": "case_audio" }
+                ]},
+                { "kind": "category", "name": "流程控制", "colour": "25", "contents": [
+                    { "kind": "block", "type": "control_delay" }, 
+                    { "kind": "block", "type": "control_repeat" }
+                ]},
+                { "kind": "category", "name": "系統守護", "colour": "120", "contents": [
+                    { "kind": "block", "type": "control_process_guard" },
+                    { "kind": "block", "type": "action_process_kill" }
+                ]}
+            ]
+        };
+        workspace = Blockly.inject('blocklyDiv', { toolbox: toolbox, trashcan: true, zoom: { controls: true, wheel: true } });
+        const initXml = `<xml xmlns='https://developers.google.com/blockly/xml'><block type='ui_title' x='30' y='30'><field name='TITLE'>🤖 RPA 智慧控制中心 V15.0</field><next><block type='ui_label'><field name='TEXT'>終極整合版 - 基礎+強化網頁擷取</field></block></next></block></xml>`;
+        Blockly.Xml.domToWorkspace(parseXmlText(initXml), workspace);
+        window.addEventListener('resize', () => Blockly.svgResize(workspace));
+    };
+</script>
+</body>
+</html>
